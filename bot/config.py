@@ -20,15 +20,18 @@ def _env_float(name: str, default: float) -> float:
     return float(raw)
 
 
-def _env_ints(name: str) -> frozenset[int]:
-    raw = os.getenv(name, "")
+def _parse_ints(raw: str) -> set[int]:
     ids: set[int] = set()
-    for part in raw.replace(";", ",").replace(" ", ",").split(","):
+    for part in (raw or "").replace(";", ",").replace(" ", ",").split(","):
         value = part.strip()
         if not value:
             continue
         ids.add(int(value))
-    return frozenset(ids)
+    return ids
+
+
+def _env_ints(name: str) -> frozenset[int]:
+    return frozenset(_parse_ints(os.getenv(name, "")))
 
 
 @dataclass(frozen=True)
@@ -62,14 +65,22 @@ class BotSettings:
         # На Bothost постоянный каталог — /app/data. Если DATA_DIR не задан,
         # используем его, чтобы база не терялась при перезапуске.
         default_data = "/app/data" if Path("/app/data").is_dir() else "./data"
+        data_dir = Path(os.getenv("DATA_DIR", default_data))
+        admin_user_ids = set(_env_ints("ADMIN_USER_IDS"))
+        admin_file = data_dir / "admin_ids.txt"
+        if admin_file.exists():
+            try:
+                admin_user_ids.update(_parse_ints(admin_file.read_text(encoding="utf-8")))
+            except OSError:
+                pass
         return cls(
             token=token,
-            data_dir=Path(os.getenv("DATA_DIR", default_data)),
+            data_dir=data_dir,
             tz=os.getenv("BOT_TZ", "Asia/Yekaterinburg"),
             daily_hour=_env_int("DAILY_HOUR", 7),
             catchup_until_hour=_env_int("CATCHUP_UNTIL_HOUR", 12),
             fetch_concurrency=max(1, _env_int("FETCH_CONCURRENCY", 3)),
             send_delay=max(0.0, _env_float("SEND_DELAY", 0.05)),
             manual_cooldown=max(0.0, _env_float("MANUAL_COOLDOWN", 8.0)),
-            admin_user_ids=_env_ints("ADMIN_USER_IDS"),
+            admin_user_ids=frozenset(admin_user_ids),
         )
