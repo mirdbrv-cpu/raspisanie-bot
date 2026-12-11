@@ -1,0 +1,59 @@
+"""Настройки Telegram-бота. Читаются из переменных окружения."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return int(raw)
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return float(raw)
+
+
+@dataclass(frozen=True)
+class BotSettings:
+    token: str
+    data_dir: Path = Path("./data")
+    tz: str = "Asia/Yekaterinburg"
+    daily_hour: int = 7
+    catchup_until_hour: int = 12
+    fetch_concurrency: int = 3
+    send_delay: float = 0.05
+    manual_cooldown: float = 8.0
+
+    @classmethod
+    def from_env(cls) -> "BotSettings":
+        token = (
+            os.getenv("BOT_TOKEN")
+            or os.getenv("TELEGRAM_BOT_TOKEN")
+            or os.getenv("API_TOKEN")
+            or ""
+        ).strip()
+        if not token:
+            raise RuntimeError(
+                "BOT_TOKEN не задан. Создай бота через @BotFather "
+                "и укажи токен в переменной окружения."
+            )
+        # На Bothost постоянный каталог — /app/data. Если DATA_DIR не задан,
+        # используем его, чтобы база не терялась при перезапуске.
+        default_data = "/app/data" if Path("/app/data").is_dir() else "./data"
+        return cls(
+            token=token,
+            data_dir=Path(os.getenv("DATA_DIR", default_data)),
+            tz=os.getenv("BOT_TZ", "Asia/Yekaterinburg"),
+            daily_hour=_env_int("DAILY_HOUR", 7),
+            catchup_until_hour=_env_int("CATCHUP_UNTIL_HOUR", 12),
+            fetch_concurrency=max(1, _env_int("FETCH_CONCURRENCY", 3)),
+            send_delay=max(0.0, _env_float("SEND_DELAY", 0.05)),
+            manual_cooldown=max(0.0, _env_float("MANUAL_COOLDOWN", 8.0)),
+        )
