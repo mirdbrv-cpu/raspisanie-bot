@@ -33,6 +33,8 @@ from .matching import match_group
 from .schedule import ScheduleReader
 from .storage import ChatConfig, ChatStorage
 from .texts import (
+    ADMIN_DENIED,
+    ADMIN_EMPTY,
     ALREADY_CONFIGURED,
     CANCELLED,
     CATALOG_ERROR,
@@ -265,10 +267,95 @@ def create_router(
         storage.set_awaiting(cfg.chat_id, True)
         await send_safe(bot, cfg.chat_id, WELCOME)
 
+    def is_admin(user_id: int | None) -> bool:
+        return bool(user_id and user_id in settings.admin_user_ids)
+
+    def render_admin_panel() -> list[str]:
+        chats = storage.all_chats()
+        if not chats:
+            return [ADMIN_EMPTY]
+
+        active = [chat for chat in chats if chat.active]
+        configured = [chat for chat in active if chat.group_id]
+        waiting = [chat for chat in active if not chat.group_id]
+        inactive = [chat for chat in chats if not chat.active]
+
+        lines = [
+            "<b>Админка</b>",
+            "",
+            f"Активных чатов: {len(active)}",
+            f"С группой: {len(configured)}",
+            f"Без группы: {len(waiting)}",
+            f"Неактивных: {len(inactive)}",
+        ]
+
+        if configured:
+            lines.extend(["", "<b>Группы:</b>"])
+            for chat in configured:
+                title = escape(chat.title or "без названия")
+                group = escape(chat.group_name or chat.group_id or "?")
+                status = escape(chat.last_daily_status or "—")
+                day = escape(chat.last_daily_date or "—")
+                lines.append(
+                    f"• <b>{group}</b> — {title} "
+                    f"(id <code>{chat.chat_id}</code>, владелец <code>{chat.owner_user_id}</code>, "
+                    f"последняя рассылка: {day} {status})"
+                )
+
+        if waiting:
+            lines.extend(["", "<b>Ждут настройки:</b>"])
+            for chat in waiting:
+                title = escape(chat.title or "без названия")
+                lines.append(
+                    f"• {title} (id <code>{chat.chat_id}</code>, владелец <code>{chat.owner_user_id}</code>)"
+                )
+
+        if inactive:
+            lines.extend(["", "<b>Неактивные:</b>"])
+            for chat in inactive[:20]:
+                title = escape(chat.title or "без названия")
+                group = escape(chat.group_name or chat.group_id or "без группы")
+                lines.append(f"• {group} — {title} (id <code>{chat.chat_id}</code>)")
+            if len(inactive) > 20:
+                lines.append(f"• ... и ещё {len(inactive) - 20}")
+
+        text = "\n".join(lines)
+        if len(text) <= 3500:
+            return [text]
+
+        chunks: list[str] = []
+        current = ""
+        for line in lines:
+            candidate = line if not current else current + "\n" + line
+            if len(candidate) > 3500 and current:
+                chunks.append(current)
+                current = line
+            else:
+                current = candidate
+        if current:
+            chunks.append(current)
+        return chunks or [text[:3500]]
+
+    @router.message(Command("admin"))
+    async def on_admin(message: Message) -> None:
+        if message.from_user is None:
+            return
+        if not is_admin(message.from_user.id):
+            if not is_group(message.chat.type):
+                await message.answer(ADMIN_DENIED)
+            return
+        if is_group(message.chat.type):
+            await message.answer("Напиши /admin мне в личку, чтобы не светить данные.")
+            return
+        for chunk in render_admin_panel():
+            await message.answer(chunk)
+
     @router.message(CommandStart())
     async def on_start(message: Message) -> None:
         if not is_group(message.chat.type):
-            await message.answer(PRIVATE_HELP)
+            await message.answer(
+                PRIVATE_HELP.format(user_id=message.from_user.id if message.from_user else 0)
+            )
             return
 
         if message.from_user is None:
@@ -292,7 +379,9 @@ def create_router(
     @router.message(Command("help"))
     async def on_help(message: Message) -> None:
         if not is_group(message.chat.type):
-            await message.answer(PRIVATE_HELP)
+            await message.answer(
+                PRIVATE_HELP.format(user_id=message.from_user.id if message.from_user else 0)
+            )
             return
 
         cfg = storage.get(message.chat.id)
@@ -343,7 +432,9 @@ def create_router(
             return
 
         if not is_group(message.chat.type):
-            await message.answer(PRIVATE_HELP)
+            await message.answer(
+                PRIVATE_HELP.format(user_id=message.from_user.id if message.from_user else 0)
+            )
             return
 
         text = message.text or ""

@@ -134,6 +134,16 @@ class ChatStorage:
             ).fetchall()
         return [_row(row) for row in rows]
 
+    def all_chats(self) -> list[ChatConfig]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM chats
+                ORDER BY active DESC, group_name IS NULL, group_name, title, chat_id
+                """
+            ).fetchall()
+        return [_row(row) for row in rows]
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()

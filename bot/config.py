@@ -20,6 +20,17 @@ def _env_float(name: str, default: float) -> float:
     return float(raw)
 
 
+def _env_ints(name: str) -> frozenset[int]:
+    raw = os.getenv(name, "")
+    ids: set[int] = set()
+    for part in raw.replace(";", ",").replace(" ", ",").split(","):
+        value = part.strip()
+        if not value:
+            continue
+        ids.add(int(value))
+    return frozenset(ids)
+
+
 @dataclass(frozen=True)
 class BotSettings:
     token: str
@@ -30,6 +41,7 @@ class BotSettings:
     fetch_concurrency: int = 3
     send_delay: float = 0.05
     manual_cooldown: float = 8.0
+    admin_user_ids: frozenset[int] = frozenset()
 
     @classmethod
     def from_env(cls) -> "BotSettings":
@@ -59,4 +71,5 @@ class BotSettings:
             fetch_concurrency=max(1, _env_int("FETCH_CONCURRENCY", 3)),
             send_delay=max(0.0, _env_float("SEND_DELAY", 0.05)),
             manual_cooldown=max(0.0, _env_float("MANUAL_COOLDOWN", 8.0)),
+            admin_user_ids=_env_ints("ADMIN_USER_IDS"),
         )
