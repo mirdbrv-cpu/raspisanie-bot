@@ -68,7 +68,7 @@ async def main() -> None:
     try:
         me = await bot.get_me()
     except TelegramUnauthorizedError:
-        log.error("Токен бота неверен. Проверь BOT_TOKEN.")
+        log.error("Токен бота неверен. Проверь BOT_TOKEN или TELEGRAM_TOKEN.")
         service.close()
         storage.close()
         await bot.session.close()

@@ -33,8 +33,11 @@ class BotSettings:
 
     @classmethod
     def from_env(cls) -> "BotSettings":
+        # TELEGRAM_TOKEN — ручное переопределение. Нужен, когда панель хостинга
+        # хранит токен только для чтения и его нельзя заменить штатно.
         token = (
-            os.getenv("BOT_TOKEN")
+            os.getenv("TELEGRAM_TOKEN")
+            or os.getenv("BOT_TOKEN")
             or os.getenv("TELEGRAM_BOT_TOKEN")
             or os.getenv("API_TOKEN")
             or ""
