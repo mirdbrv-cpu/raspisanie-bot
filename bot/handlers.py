@@ -370,6 +370,35 @@ def create_router(
                 continue
         return None
 
+    @router.message(Command("announce"))
+    async def on_announce(message: Message, command: CommandObject, bot: Bot) -> None:
+        if message.from_user is None or is_group(message.chat.type):
+            return
+        if not is_admin(message.from_user.id):
+            await message.answer(ADMIN_DENIED)
+            return
+        text = (command.args or "").strip()
+        if not text and message.reply_to_message:
+            text = (message.reply_to_message.text or message.reply_to_message.caption or "").strip()
+        if not text:
+            await message.answer("Формат: /announce текст сообщения\nИли ответь командой /announce на сообщение, которое нужно разослать.")
+            return
+        chats = [c for c in storage.all_active() if c.group_id]
+        if not chats:
+            await message.answer("Нет настроенных чатов для рассылки.")
+            return
+        await message.answer(f"Рассылаю сообщение в {len(chats)} чатов...")
+        sent = failed = 0
+        for chat in chats:
+            ok = await send_safe(bot, chat.chat_id, text)
+            if ok:
+                sent += 1
+            else:
+                failed += 1
+            if settings.send_delay:
+                await asyncio.sleep(settings.send_delay)
+        await message.answer(f"Готово. Отправлено: {sent}. Ошибок: {failed}.")
+
     @router.message(Command("sendall"))
     async def on_sendall(message: Message, command: CommandObject, bot: Bot) -> None:
         if message.from_user is None or is_group(message.chat.type):
