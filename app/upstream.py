@@ -11,6 +11,11 @@ from urllib.parse import urljoin
 import requests
 import urllib3
 
+try:
+    from curl_cffi import requests as cffi_requests
+except Exception:  # pragma: no cover
+    cffi_requests = None
+
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -142,6 +147,12 @@ class UpstreamClient:
                 if pause > 0:
                     time.sleep(pause)
 
+        # Попытка через curl_cffi (другой TLS-стек/имперсонация браузера).
+        text = self._post_form_via_cffi(path, data, deadline)
+        if text is not None:
+            self._record_success()
+            return text
+
         # Последний шанс: публичный relay (если прямой доступ к сайту заблокирован).
         relay = self._post_form_via_relay(path, data, deadline)
         if relay is not None:
@@ -152,6 +163,37 @@ class UpstreamClient:
         raise UpstreamError(
             f"Не удалось получить данные с сайта колледжа после {attempts} попыток"
         ) from last_error
+
+    def _post_form_via_cffi(self, path: str, data: dict[str, str], deadline: float) -> str | None:
+        """Запасной путь через curl_cffi, если он установлен."""
+        if cffi_requests is None:
+            return None
+        for base in self.settings.base_urls[:2]:
+            remaining = deadline - time.monotonic()
+            if remaining <= 2.0:
+                return None
+            url = urljoin(base, path)
+            try:
+                resp = cffi_requests.post(
+                    url,
+                    data=data,
+                    impersonate="chrome",
+                    timeout=min(15.0, remaining),
+                    headers={
+                        "Accept": "text/html,application/json;q=0.9,*/*;q=0.8",
+                        "Accept-Language": "ru-RU,ru;q=0.9",
+                    },
+                )
+            except Exception as exc:
+                log.info("curl_cffi upstream %s failed: %s", url, exc)
+                continue
+            if resp.status_code in (200, 204):
+                log.info("Upstream получен через curl_cffi для %s", url)
+                return resp.text
+            if resp.status_code >= 500 and not _meaningful(resp.text):
+                return ""
+            log.info("curl_cffi upstream %s returned %s", url, resp.status_code)
+        return None
 
     def _post_form_via_relay(self, path: str, data: dict[str, str], deadline: float) -> str | None:
         """Запасной путь через публичный relay, когда прямой доступ недоступен."""
