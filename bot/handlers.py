@@ -6,7 +6,7 @@ import logging
 import re
 import secrets
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html import escape
 from zoneinfo import ZoneInfo
 
@@ -350,6 +350,90 @@ def create_router(
             return
         for chunk in render_admin_panel():
             await message.answer(chunk)
+
+    def parse_admin_date(arg: str) -> date | None:
+        value = (arg or "").strip().lower()
+        if not value or value in {"today", "сегодня"}:
+            return today_local()
+        if value in {"tomorrow", "завтра"}:
+            return today_local() + timedelta(days=1)
+        if value in {"monday", "понедельник", "пн"}:
+            cur = today_local()
+            days = (0 - cur.weekday()) % 7
+            if days == 0:
+                days = 7
+            return cur + timedelta(days=days)
+        for fmt in ("%d.%m.%Y", "%d-%m-%Y", "%Y-%m-%d", "%d.%m.%y"):
+            try:
+                return datetime.strptime(value, fmt).date()
+            except ValueError:
+                continue
+        return None
+
+    @router.message(Command("sendall"))
+    async def on_sendall(message: Message, command: CommandObject, bot: Bot) -> None:
+        if message.from_user is None or is_group(message.chat.type):
+            return
+        if not is_admin(message.from_user.id):
+            await message.answer(ADMIN_DENIED)
+            return
+
+        day = parse_admin_date(command.args or "")
+        if day is None:
+            await message.answer(
+                "Формат: /sendall today\n"
+                "или /sendall 14.12.2026\n"
+                "или /sendall monday"
+            )
+            return
+
+        chats = [c for c in storage.all_active() if c.group_id]
+        if not chats:
+            await message.answer("Нет настроенных чатов для рассылки.")
+            return
+
+        await message.answer(f"Запускаю рассылку на {day.isoformat()} для {len(chats)} чатов...")
+
+        by_group: dict[str, list[ChatConfig]] = {}
+        for chat in chats:
+            assert chat.group_id is not None
+            by_group.setdefault(chat.group_id, []).append(chat)
+
+        sent = empty = failed = 0
+        for group_id, group_chats in by_group.items():
+            try:
+                lessons = await reader.day(group_id, day)
+            except Exception:
+                log.exception("sendall: не удалось получить расписание %s", group_id)
+                for chat in group_chats:
+                    ok = await send_safe(bot, chat.chat_id, render_error())
+                    if ok:
+                        failed += 1  # сообщение об ошибке доставлено
+                    else:
+                        failed += 1
+                    if settings.send_delay:
+                        await asyncio.sleep(settings.send_delay)
+                continue
+
+            text = (
+                render_schedule(group_chats[0].group_name or group_id, day, lessons)
+                if lessons
+                else render_empty(group_chats[0].group_name or group_id, day)
+            )
+            for chat in group_chats:
+                ok = await send_safe(bot, chat.chat_id, text)
+                if not ok:
+                    failed += 1
+                elif lessons:
+                    sent += 1
+                else:
+                    empty += 1
+                if settings.send_delay:
+                    await asyncio.sleep(settings.send_delay)
+
+        await message.answer(
+            f"Готово.\nДата: {day.isoformat()}\nЧатов: {len(chats)}\nГрупп: {len(by_group)}\nС расписанием: {sent}\nПустых: {empty}\nОшибок: {failed}"
+        )
 
     @router.message(CommandStart())
     async def on_start(message: Message, command: CommandObject, bot: Bot) -> None:
