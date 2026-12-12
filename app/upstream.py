@@ -158,14 +158,19 @@ class UpstreamClient:
         templates = [
             "https://api.allorigins.win/raw?url={url}",
             "https://api.codetabs.com/v1/proxy?quest={url}",
+            "https://corsproxy.io/?url={url}",
+            "https://thingproxy.freeboard.io/fetch/{url_raw}",
         ]
-        for base in self.settings.base_urls:
+        for base in self.settings.base_urls[:2]:  # только https источники
             target = urljoin(base, path)
             for tpl in templates:
                 remaining = deadline - time.monotonic()
                 if remaining <= 2.0:
                     return None
-                relay_url = tpl.format(url=requests.utils.quote(target, safe=""))
+                relay_url = tpl.format(
+                    url=requests.utils.quote(target, safe=""),
+                    url_raw=target,
+                )
                 try:
                     resp = requests.post(
                         relay_url,
