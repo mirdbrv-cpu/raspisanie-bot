@@ -142,10 +142,49 @@ class UpstreamClient:
                 if pause > 0:
                     time.sleep(pause)
 
+        # Последний шанс: публичный relay (если прямой доступ к сайту заблокирован).
+        relay = self._post_form_via_relay(path, data, deadline)
+        if relay is not None:
+            self._record_success()
+            return relay
+
         self._record_failure()
         raise UpstreamError(
             f"Не удалось получить данные с сайта колледжа после {attempts} попыток"
         ) from last_error
+
+    def _post_form_via_relay(self, path: str, data: dict[str, str], deadline: float) -> str | None:
+        """Запасной путь через публичный relay, когда прямой доступ недоступен."""
+        templates = [
+            "https://api.allorigins.win/raw?url={url}",
+            "https://api.codetabs.com/v1/proxy?quest={url}",
+        ]
+        for base in self.settings.base_urls:
+            target = urljoin(base, path)
+            for tpl in templates:
+                remaining = deadline - time.monotonic()
+                if remaining <= 2.0:
+                    return None
+                relay_url = tpl.format(url=requests.utils.quote(target, safe=""))
+                try:
+                    resp = requests.post(
+                        relay_url,
+                        data=data,
+                        timeout=(min(6.0, remaining), min(15.0, remaining)),
+                        headers={
+                            "User-Agent": self.session.headers.get("User-Agent", "RaspisosProxy/1.0"),
+                            "Accept": "*/*",
+                        },
+                    )
+                except requests.RequestException as exc:
+                    log.info("Relay %s failed: %s", relay_url, exc)
+                    continue
+                if resp.status_code in (200, 204) and _meaningful(resp.text):
+                    log.info("Upstream получен через relay для %s", target)
+                    return resp.text
+                if resp.status_code in (200, 204):
+                    return resp.text
+        return None
 
     def ping(self) -> PingResult:
         """Лёгкая проверка доступности сайта (кэшируется на 30 секунд)."""
