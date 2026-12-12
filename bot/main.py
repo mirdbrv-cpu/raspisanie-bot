@@ -58,7 +58,7 @@ async def main() -> None:
     upstream = UpstreamClient(upstream_settings)
     service = ScheduleService(upstream_settings, cache, upstream)
     storage = ChatStorage(bot_settings.data_dir / "bot.sqlite3")
-    reader = ScheduleReader(service)
+    reader = ScheduleReader(service, bot_settings.data_dir)
 
     bot = Bot(
         token=bot_settings.token,

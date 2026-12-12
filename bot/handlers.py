@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import time
 from datetime import date, datetime
@@ -351,7 +352,7 @@ def create_router(
             await message.answer(chunk)
 
     @router.message(CommandStart())
-    async def on_start(message: Message) -> None:
+    async def on_start(message: Message, command: CommandObject, bot: Bot) -> None:
         if not is_group(message.chat.type):
             await message.answer(
                 PRIVATE_HELP.format(user_id=message.from_user.id if message.from_user else 0)
@@ -364,6 +365,12 @@ def create_router(
         cfg = get_or_create(
             message.chat.id, message.chat.title, message.from_user.id
         )
+        args = (command.args or "").strip()
+        if args and message.from_user.id == cfg.owner_user_id:
+            storage.set_awaiting(cfg.chat_id, True)
+            await apply_group_name(bot, message, cfg, args)
+            return
+
         if not cfg.group_id:
             if message.from_user.id == cfg.owner_user_id:
                 storage.set_awaiting(cfg.chat_id, True)
@@ -440,6 +447,14 @@ def create_router(
         text = message.text or ""
         cfg = storage.get(message.chat.id)
         if cfg is None:
+            # Восстановление после потери базы: владелец пишет название группы.
+            candidate = text.strip()
+            if re.fullmatch(r"[0-9]{2}[A-Za-zА-Яа-яЁё]{1,8}-\d{1,2}", candidate):
+                cfg = storage.upsert_on_add(
+                    message.chat.id, message.chat.title or "", message.from_user.id
+                )
+                storage.set_awaiting(cfg.chat_id, True)
+                await apply_group_name(bot, message, cfg, candidate)
             return
 
         if is_schedule_request(text):
@@ -460,6 +475,15 @@ def create_router(
             if text.strip():
                 await apply_group_name(bot, message, cfg, text)
             return
+
+        # Упрощение: если группа ещё не выбрана, владелец может просто написать
+        # название группы (например "24КСК-2") без команд.
+        if not cfg.group_id and message.from_user.id == cfg.owner_user_id:
+            candidate = text.strip()
+            if re.fullmatch(r"[0-9]{2}[A-Za-zА-Яа-яЁё]{1,8}-\d{1,2}", candidate):
+                storage.set_awaiting(cfg.chat_id, True)
+                await apply_group_name(bot, message, cfg, candidate)
+                return
 
     @router.callback_query(F.data.startswith("pick:"))
     async def on_pick(callback: CallbackQuery, bot: Bot) -> None:
