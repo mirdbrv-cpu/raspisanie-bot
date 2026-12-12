@@ -43,6 +43,8 @@ class Settings:
     base_urls: tuple[str, ...] = (
         "https://www.uc.osu.ru/",
         "https://uc.osu.ru/",
+        "http://www.uc.osu.ru/",
+        "http://uc.osu.ru/",
     )
 
     data_dir: Path = Path("./data")
@@ -72,7 +74,12 @@ class Settings:
         return cls(
             base_urls=_env_urls(
                 "UPSTREAM_BASE_URLS",
-                ("https://www.uc.osu.ru/", "https://uc.osu.ru/"),
+                (
+                    "https://www.uc.osu.ru/",
+                    "https://uc.osu.ru/",
+                    "http://www.uc.osu.ru/",
+                    "http://uc.osu.ru/",
+                ),
             ),
             data_dir=Path(os.getenv("DATA_DIR", "./data")),
             day_ttl=_env_int("DAY_TTL", 600),
